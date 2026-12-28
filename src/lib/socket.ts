@@ -1,24 +1,79 @@
-import { io, type Socket } from 'socket.io-client'
-import type {
-  AlertaSinSenalPayload,
-  SensorActualizadoPayload,
-} from '@/features/sensores/types/sensor.types'
-import type { EventoPlazaCambiada } from '@/features/monitor/types/plaza.types'
+const URL_WS = import.meta.env.VITE_SOCKET_URL
 
-/** Eventos que emite el servidor. Se amplia cuando otros modulos usen el socket. */
-interface EventosServidor {
-  'sensor:actualizado': (payload: SensorActualizadoPayload) => void
-  'sensor:alerta_sin_senal': (payload: AlertaSinSenalPayload) => void
-  'plaza:estado_cambiado': (payload: EventoPlazaCambiada) => void
-}
+let ws: WebSocket | null = null
+let tokenActual: string | null = null
 
-const URL_WS = import.meta.env.VITE_SOCKET_URL ?? 'ws://localhost:5173/socket.io'
+// tipo de mensaje -> conjunto de callbacks
+const listeners = new Map<string, Set<(payload: unknown) => void>>()
 
 /**
- * Instancia unica del cliente. `autoConnect: false`: quien la use decide cuando
- * conectar (useSensores conecta al montar y desconecta al desmontar).
+ * Conecta (o reusa) el WebSocket nativo y envia el token de autenticacion.
+ * El backend espera: { tipo: "auth", token: "..." }
  */
-export const socket: Socket<EventosServidor> = io(URL_WS, {
-  autoConnect: false,
-  reconnectionAttempts: 5,
-})
+export function conectarWS(token: string): WebSocket | null {
+  tokenActual = token
+
+  if (!URL_WS) return null
+
+  if (ws?.readyState === WebSocket.OPEN) return ws
+  if (ws?.readyState === WebSocket.CONNECTING) return ws
+
+  ws = new WebSocket(URL_WS)
+
+  ws.addEventListener('open', () => {
+    ws?.send(JSON.stringify({ tipo: 'auth', token: tokenActual }))
+    const setOpen = listeners.get('ws.open')
+    if (setOpen) setOpen.forEach((cb) => cb(undefined))
+  })
+
+  ws.addEventListener('message', (evento) => {
+    try {
+      const mensaje = JSON.parse(String(evento.data)) as {
+        tipo?: string
+        datos?: unknown
+      }
+
+      if (!mensaje?.tipo) return
+
+      const set = listeners.get(mensaje.tipo)
+      if (set) {
+        set.forEach((cb) => cb(mensaje.datos ?? mensaje))
+      }
+    } catch {
+      // Ignorar mensajes que no sean JSON valido
+    }
+  })
+
+  ws.addEventListener('close', () => {
+    ws = null
+    const setClose = listeners.get('ws.close')
+    if (setClose) setClose.forEach((cb) => cb(undefined))
+  })
+
+  ws.addEventListener('error', () => {
+    // El evento close se encarga de limpiar
+  })
+
+  return ws
+}
+
+export function desconectarWS(): void {
+  if (ws) {
+    ws.close()
+    ws = null
+  }
+  tokenActual = null
+  listeners.clear()
+}
+
+export function onWS(tipo: string, cb: (payload: unknown) => void): () => void {
+  if (!listeners.has(tipo)) listeners.set(tipo, new Set())
+  listeners.get(tipo)!.add(cb)
+  return () => {
+    listeners.get(tipo)?.delete(cb)
+  }
+}
+
+export function estaConectadoWS(): boolean {
+  return ws ? ws.readyState === WebSocket.OPEN : false
+}

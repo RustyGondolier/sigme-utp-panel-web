@@ -24,8 +24,8 @@ export default function LoginPage() {
   const ubicacion = useLocation()
   const establecer = useSesion((e) => e.establecer)
 
-  const [usuario, setUsuario] = useState('')
-  const [contrasena, setContrasena] = useState('')
+  const [codigo, setCodigo] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [bloqueado, setBloqueado] = useState(false)
   const [enviando, setEnviando] = useState(false)
@@ -35,7 +35,7 @@ export default function LoginPage() {
     setError(null)
     setBloqueado(false)
 
-    const validado = credencialesSchema.safeParse({ usuario, contrasena })
+    const validado = credencialesSchema.safeParse({ codigo, password })
     if (!validado.success) {
       setError(validado.error.issues[0]?.message ?? 'Revisa los datos')
       return
@@ -81,26 +81,26 @@ export default function LoginPage() {
           noValidate
           className="bg-surface rounded-xl border border-slate-200 p-5 shadow-sm"
         >
-          <Field etiqueta="Usuario" htmlFor="usuario" requerido>
+          <Field etiqueta="Código" htmlFor="codigo" requerido>
             <Input
-              id="usuario"
-              name="usuario"
+              id="codigo"
+              name="codigo"
               autoComplete="username"
-              value={usuario}
-              onChange={(e) => setUsuario(e.target.value)}
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value)}
               disabled={enviando || bloqueado}
               autoFocus
             />
           </Field>
 
-          <Field etiqueta="Contrasena" htmlFor="contrasena" requerido>
+          <Field etiqueta="Contraseña" htmlFor="password" requerido>
             <Input
-              id="contrasena"
-              name="contrasena"
+              id="password"
+              name="password"
               type="password"
               autoComplete="current-password"
-              value={contrasena}
-              onChange={(e) => setContrasena(e.target.value)}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
               disabled={enviando || bloqueado}
             />
           </Field>

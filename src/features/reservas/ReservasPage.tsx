@@ -9,7 +9,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { useAvisos } from '@/components/ui/avisos-context'
 import { FilterBar } from '@/components/ui/SearchInput'
 import { Select } from '@/components/ui/Input'
-import { socket } from '@/lib/socket'
+import { conectarWS, onWS, estaConectadoWS } from '@/lib/socket'
+import { useSesionActual } from '@/features/auth/session.store'
 
 export function ReservasPage() {
   const [reservas, setReservas] = useState<Reserva[]>([])
@@ -21,6 +22,8 @@ export function ReservasPage() {
   const [filtroEstado, setFiltroEstado] = useState('ACTIVA')
   const { avisar } = useAvisos()
   const ahora = useTic()
+  const { sesion } = useSesionActual()
+  const token = sesion?.token ?? null
   const cargarReservas = useCallback(async () => {
     try {
       const respuesta = await listarReservas({
@@ -92,20 +95,18 @@ export function ReservasPage() {
   }, [cargarReservas])
 
   useEffect(() => {
-    const sincronizar = () => cargarReservas()
-
-    socket.on('connect', sincronizar)
-    socket.onAny(sincronizar)
-
-    if (!socket.connected) {
-      socket.connect()
+    if (!token) return
+    if (!estaConectadoWS()) {
+      conectarWS(token)
     }
+
+    const sincronizar = () => cargarReservas()
+    const unsub = onWS('ws.open', sincronizar)
 
     return () => {
-      socket.off('connect', sincronizar)
-      socket.offAny(sincronizar)
+      unsub()
     }
-  }, [cargarReservas])
+  }, [token, cargarReservas])
 
   return (
     <div className="space-y-6">

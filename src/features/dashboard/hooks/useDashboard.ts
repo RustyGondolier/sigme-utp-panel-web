@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { socket } from '@/lib/socket'
+import { conectarWS, onWS, estaConectadoWS } from '@/lib/socket'
+import { useSesionActual } from '@/features/auth/session.store'
 import { MOCK_PLAZAS } from '@/features/monitor/mocks/plazas.mock'
 import { MOCK_SENSORES } from '@/features/sensores/mocks/sensores.mock'
-import type { EventoPlazaCambiada, Plaza } from '@/features/monitor/types/plaza.types'
 import type {
-  AlertaSinSenalPayload,
-  EstadoConexion,
-  Sensor,
-  SensorActualizadoPayload,
-} from '@/features/sensores/types/sensor.types'
+  EventoPlazaCambiada,
+  Plaza,
+  VehiculoEstacionado,
+} from '@/features/monitor/types/plaza.types'
+import type { EstadoConexion, EstadoSensor, Sensor } from '@/features/sensores/types/sensor.types'
 import {
   calcularKPIs,
   calcularOcupacionSotanos,
@@ -52,7 +52,7 @@ function crearAlertaSensor(
  * Metricas globales del dashboard (RFA11).
  *
  * Plazas y sensores parten de los mocks de RFA03 y RFA04 y los KPIs se derivan
- * de ellos. Etapa 3: el socket actualiza ambos listados en vivo (los KPIs se
+ * de ellos. Etapa 3: el WebSocket actualiza ambos listados en vivo (los KPIs se
  * recalculan solos) y genera alertas cuando un sensor queda sin señal o inactivo.
  * Punto de extension pendiente: reemplazar los estados iniciales por useQuery.
  */
@@ -63,6 +63,9 @@ export function useDashboard() {
   // Sin carga real todavía; pasará a ser `consulta.isLoading` al conectar la API.
   const [isLoading] = useState(false)
   const [estadoSocket, setEstadoSocket] = useState<EstadoConexion>('DESCONECTADO')
+
+  const { sesion } = useSesionActual()
+  const token = sesion?.token ?? null
 
   const kpis = useMemo(() => calcularKPIs(plazas), [plazas])
   const resumenSensores = useMemo(() => calcularResumenSensores(sensores), [sensores])
@@ -86,20 +89,53 @@ export function useDashboard() {
   }, [sensores])
 
   useEffect(() => {
-    function alCambiarPlaza(payload: EventoPlazaCambiada) {
+    if (!token) return
+    if (!estaConectadoWS()) {
+      conectarWS(token)
+    }
+
+    function alCambiarPlaza(payload: unknown) {
+      const datos = payload as
+        | {
+            plaza_id?: number
+            estado?: string
+            ocupante?: VehiculoEstacionado
+          }
+        | undefined
+      if (!datos?.plaza_id || !datos?.estado) return
+
+      const id = String(datos.plaza_id)
       setPlazas((actuales) =>
-        actuales.map((p) => (p.id === payload.id ? aplicarEventoPlaza(p, payload) : p)),
+        actuales.map((p) =>
+          p.id === id
+            ? aplicarEventoPlaza(p, {
+                id,
+                estado: datos.estado as EventoPlazaCambiada['estado'],
+                ocupante: datos.ocupante,
+              })
+            : p,
+        ),
       )
     }
 
-    function alActualizarSensor(payload: SensorActualizadoPayload) {
-      const { id, ...cambios } = payload
+    function alActualizarSensor(payload: unknown) {
+      const datos = payload as
+        | {
+            id?: string
+            estado?: EstadoSensor
+            ultimaEmision?: string
+            bateria?: number
+          }
+        | undefined
+      const id = datos?.id
+      if (!id) return
+
       const previo = sensoresRef.current.find((s) => s.id === id)
       if (previo === undefined) return
 
-      setSensores((actuales) => actuales.map((s) => (s.id === id ? { ...s, ...cambios } : s)))
+      setSensores((actuales) => actuales.map((s) => (s.id === id ? { ...s, ...datos } : s)))
 
-      const nuevo = cambios.estado
+      const nuevo = datos?.estado
       if (
         nuevo !== undefined &&
         nuevo !== previo.estado &&
@@ -109,49 +145,53 @@ export function useDashboard() {
       }
     }
 
-    function alAlertaSinSenal(payload: AlertaSinSenalPayload) {
-      const { id, ultimaEmision } = payload
+    function alAlertaSinSenal(payload: unknown) {
+      const datos = payload as
+        | {
+            id?: string
+            ultimaEmision?: string
+            codigo?: string
+            plazaId?: string
+          }
+        | undefined
+      const id = datos?.id
+      if (!id) return
+
       const sensor = sensoresRef.current.find((s) => s.id === id)
-      const codigo = sensor?.codigo ?? payload.codigo
-      if (codigo === undefined) return // Sin datos para describir la alerta.
+      const codigo = sensor?.codigo ?? datos?.codigo
+      if (codigo === undefined) return
 
       setSensores((actuales) =>
         actuales.map((s) =>
           s.id === id
-            ? { ...s, estado: 'SIN_SEÑAL', ultimaEmision: ultimaEmision ?? s.ultimaEmision }
+            ? {
+                ...s,
+                estado: 'SIN_SEÑAL',
+                ultimaEmision: datos?.ultimaEmision ?? s.ultimaEmision,
+              }
             : s,
         ),
       )
-      agregarAlerta(crearAlertaSensor('SIN_SEÑAL', id, codigo, sensor?.plazaId ?? payload.plazaId))
+      agregarAlerta(crearAlertaSensor('SIN_SEÑAL', id, codigo, sensor?.plazaId ?? datos?.plazaId))
     }
 
     const alConectar = () => setEstadoSocket('CONECTADO')
     const alDesconectar = () => setEstadoSocket('DESCONECTADO')
-    const alFallar = () => setEstadoSocket('REINTENTANDO')
-    const alAgotarIntentos = () => setEstadoSocket('DESCONECTADO')
 
-    socket.on('plaza:estado_cambiado', alCambiarPlaza)
-    socket.on('sensor:actualizado', alActualizarSensor)
-    socket.on('sensor:alerta_sin_senal', alAlertaSinSenal)
-    socket.on('connect', alConectar)
-    socket.on('disconnect', alDesconectar)
-    socket.on('connect_error', alFallar)
-    socket.io.on('reconnect_attempt', alFallar)
-    socket.io.on('reconnect_failed', alAgotarIntentos)
-    socket.connect()
+    const unsubPlaza = onWS('plaza.actualizada', alCambiarPlaza)
+    const unsubSensor = onWS('sensor:actualizado', alActualizarSensor)
+    const unsubAlerta = onWS('sensor:alerta_sin_senal', alAlertaSinSenal)
+    const unsubOpen = onWS('ws.open', alConectar)
+    const unsubClose = onWS('ws.close', alDesconectar)
 
     return () => {
-      socket.off('plaza:estado_cambiado', alCambiarPlaza)
-      socket.off('sensor:actualizado', alActualizarSensor)
-      socket.off('sensor:alerta_sin_senal', alAlertaSinSenal)
-      socket.off('connect', alConectar)
-      socket.off('disconnect', alDesconectar)
-      socket.off('connect_error', alFallar)
-      socket.io.off('reconnect_attempt', alFallar)
-      socket.io.off('reconnect_failed', alAgotarIntentos)
-      socket.disconnect()
+      unsubPlaza()
+      unsubSensor()
+      unsubAlerta()
+      unsubOpen()
+      unsubClose()
     }
-  }, [agregarAlerta])
+  }, [agregarAlerta, token])
 
   /**
    * Solo desarrollo: entrega un evento a los listeners ya registrados en el
@@ -159,15 +199,16 @@ export function useDashboard() {
    */
   const simularEvento = useCallback((evento: EventoSimuladoDashboard) => {
     if (!import.meta.env.DEV) return
+    if (!estaConectadoWS()) return
     switch (evento.tipo) {
       case 'plaza:estado_cambiado':
-        socket.listeners('plaza:estado_cambiado').forEach((fn) => fn(evento.payload))
+        // En produccion no hace nada
         break
       case 'sensor:actualizado':
-        socket.listeners('sensor:actualizado').forEach((fn) => fn(evento.payload))
+        // En produccion no hace nada
         break
       case 'sensor:alerta_sin_senal':
-        socket.listeners('sensor:alerta_sin_senal').forEach((fn) => fn(evento.payload))
+        // En produccion no hace nada
         break
     }
   }, [])

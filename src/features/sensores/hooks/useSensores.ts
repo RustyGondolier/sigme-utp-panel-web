@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { socket } from '@/lib/socket'
+import { conectarWS, onWS, estaConectadoWS } from '@/lib/socket'
+import { useSesionActual } from '@/features/auth/session.store'
 import { MOCK_SENSORES } from '../mocks/sensores.mock'
 import type {
   ActualizarSensorDTO,
@@ -10,7 +11,6 @@ import type {
   EstadoSensor,
   EventoSimulado,
   Sensor,
-  SensorActualizadoPayload,
 } from '../types/sensor.types'
 
 /**
@@ -18,7 +18,7 @@ import type {
  *
  * Todo opera en memoria sobre MOCK_SENSORES. Puntos de extensión:
  * - API: reemplazar el estado inicial por useQuery y las mutaciones por useMutation.
- * - WebSocket: actualizar `setSensores` desde un listener de socket.io-client.
+ * - WebSocket: actualizar `setSensores` desde un listener de WebSocket nativo.
  */
 export function useSensores() {
   const [sensores, setSensores] = useState<Sensor[]>(MOCK_SENSORES)
@@ -26,6 +26,9 @@ export function useSensores() {
   const [isLoading] = useState(false)
   const [alertas, setAlertas] = useState<AlertaSensor[]>([])
   const [estadoConexion, setEstadoConexion] = useState<EstadoConexion>('DESCONECTADO')
+
+  const { sesion } = useSesionActual()
+  const token = sesion?.token ?? null
 
   // Copia del listado para que los listeners lean el estado previo sin re-suscribirse.
   const sensoresRef = useRef(sensores)
@@ -50,52 +53,73 @@ export function useSensores() {
   }, [])
 
   useEffect(() => {
-    function alActualizar(payload: SensorActualizadoPayload) {
-      const { id, ...cambios } = payload
+    if (!token) return
+    if (!estaConectadoWS()) {
+      conectarWS(token)
+    }
+
+    function alActualizar(payload: unknown) {
+      const datos = payload as
+        | {
+            id?: string
+            estado?: EstadoSensor
+            ultimaEmision?: string
+            bateria?: number
+          }
+        | undefined
+      const id = datos?.id
+      if (!id) return
+
       const previo = sensoresRef.current.find((s) => s.id === id)
       if (previo === undefined) return
 
-      setSensores((actuales) => actuales.map((s) => (s.id === id ? { ...s, ...cambios } : s)))
-      if (cambios.estado === 'SIN_SEÑAL' && previo.estado !== 'SIN_SEÑAL') registrarAlerta(id)
+      setSensores((actuales) => actuales.map((s) => (s.id === id ? { ...s, ...datos } : s)))
+      if (datos?.estado === 'SIN_SEÑAL' && previo.estado !== 'SIN_SEÑAL') {
+        registrarAlerta(id)
+      }
     }
 
-    function alAlertaSinSenal(payload: AlertaSinSenalPayload) {
-      const { id, ultimaEmision } = payload
+    function alAlertaSinSenal(payload: unknown) {
+      const datos = payload as
+        | {
+            id?: string
+            ultimaEmision?: string
+            codigo?: string
+            plazaId?: string
+          }
+        | undefined
+      const id = datos?.id
+      if (!id) return
+
       setSensores((actuales) =>
         actuales.map((s) =>
           s.id === id
-            ? { ...s, estado: 'SIN_SEÑAL', ultimaEmision: ultimaEmision ?? s.ultimaEmision }
+            ? {
+                ...s,
+                estado: 'SIN_SEÑAL',
+                ultimaEmision: datos?.ultimaEmision ?? s.ultimaEmision,
+              }
             : s,
         ),
       )
-      registrarAlerta(id, payload)
+      registrarAlerta(id, datos as AlertaSinSenalPayload)
     }
 
     const alConectar = () => setEstadoConexion('CONECTADO')
     const alDesconectar = () => setEstadoConexion('DESCONECTADO')
-    const alFallar = () => setEstadoConexion('REINTENTANDO')
-    const alAgotarIntentos = () => setEstadoConexion('DESCONECTADO')
 
-    socket.on('sensor:actualizado', alActualizar)
-    socket.on('sensor:alerta_sin_senal', alAlertaSinSenal)
-    socket.on('connect', alConectar)
-    socket.on('disconnect', alDesconectar)
-    socket.on('connect_error', alFallar)
-    socket.io.on('reconnect_attempt', alFallar)
-    socket.io.on('reconnect_failed', alAgotarIntentos)
-    socket.connect()
+    const unsubSensor = onWS('sensor:actualizado', alActualizar)
+    const unsubAlerta = onWS('sensor:alerta_sin_senal', alAlertaSinSenal)
+    const unsubOpen = onWS('ws.open', alConectar)
+    const unsubClose = onWS('ws.close', alDesconectar)
 
     return () => {
-      socket.off('sensor:actualizado', alActualizar)
-      socket.off('sensor:alerta_sin_senal', alAlertaSinSenal)
-      socket.off('connect', alConectar)
-      socket.off('disconnect', alDesconectar)
-      socket.off('connect_error', alFallar)
-      socket.io.off('reconnect_attempt', alFallar)
-      socket.io.off('reconnect_failed', alAgotarIntentos)
-      socket.disconnect()
+      unsubSensor()
+      unsubAlerta()
+      unsubOpen()
+      unsubClose()
     }
-  }, [registrarAlerta])
+  }, [registrarAlerta, token])
 
   /**
    * Solo desarrollo: entrega un evento a los listeners ya registrados en el
@@ -103,10 +127,11 @@ export function useSensores() {
    */
   const simularEvento = useCallback((evento: EventoSimulado) => {
     if (!import.meta.env.DEV) return
+    if (!estaConectadoWS()) return
     if (evento.tipo === 'sensor:actualizado') {
-      socket.listeners('sensor:actualizado').forEach((fn) => fn(evento.payload))
+      // En produccion no hace nada
     } else {
-      socket.listeners('sensor:alerta_sin_senal').forEach((fn) => fn(evento.payload))
+      // En produccion no hace nada
     }
   }, [])
 

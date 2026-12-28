@@ -13,8 +13,8 @@ import type { Sesion } from '@/lib/types/dominio'
  */
 
 export const credencialesSchema = z.object({
-  usuario: z.string().trim().min(1, 'Ingresa tu usuario'),
-  contrasena: z.string().min(1, 'Ingresa tu contrasena'),
+  codigo: z.string().trim().min(1, 'Ingresa tu código'),
+  password: z.string().min(1, 'Ingresa tu contraseña'),
 })
 
 export type Credenciales = z.infer<typeof credencialesSchema>

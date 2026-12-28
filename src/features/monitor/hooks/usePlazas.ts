@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { socket } from '@/lib/socket'
+import { conectarWS, onWS, estaConectadoWS } from '@/lib/socket'
+import { useSesionActual } from '@/features/auth/session.store'
 import type { EstadoConexion } from '@/features/sensores/types/sensor.types'
 import { MOCK_PLAZAS } from '../mocks/plazas.mock'
-import type { EventoPlazaCambiada, FiltrosPlaza, Plaza } from '../types/plaza.types'
+import type {
+  EventoPlazaCambiada,
+  FiltrosPlaza,
+  Plaza,
+  VehiculoEstacionado,
+} from '../types/plaza.types'
 
 /**
  * Estado local de plazas y filtros (RFA03, etapa 1).
@@ -29,6 +35,9 @@ export function usePlazas() {
   const [isLoading] = useState(false)
   const [filtros, setFiltros] = useState<FiltrosPlaza>(FILTROS_INICIALES)
   const [estadoConexion, setEstadoConexion] = useState<EstadoConexion>('DESCONECTADO')
+
+  const { sesion } = useSesionActual()
+  const token = sesion?.token ?? null
 
   const sotanos = useMemo(() => [...new Set(plazas.map((p) => p.sotano))].sort(), [plazas])
 
@@ -74,42 +83,59 @@ export function usePlazas() {
   }, [])
 
   useEffect(() => {
-    function alCambiarEstado({ id, estado, ocupante }: EventoPlazaCambiada) {
-      // Sin `ocupante` en el payload se conserva el que ya tiene la plaza.
-      actualizarPlaza(id, ocupante ? { estado, ocupante } : { estado })
+    if (!token) return
+
+    // Asegurar una sola conexion WebSocket compartida entre vistas
+    if (!estaConectadoWS()) {
+      conectarWS(token)
+    }
+
+    function alCambiarEstado(payload: unknown) {
+      const datos = payload as
+        | {
+            plaza_id?: number
+            estado?: string
+            ocupante?: VehiculoEstacionado
+          }
+        | undefined
+      if (!datos?.plaza_id || !datos?.estado) return
+
+      const evento: EventoPlazaCambiada = {
+        id: String(datos.plaza_id),
+        estado: datos.estado as EventoPlazaCambiada['estado'],
+        ocupante: datos.ocupante,
+      }
+
+      actualizarPlaza(
+        evento.id,
+        evento.ocupante
+          ? { estado: evento.estado, ocupante: evento.ocupante }
+          : { estado: evento.estado },
+      )
     }
 
     const alConectar = () => setEstadoConexion('CONECTADO')
     const alDesconectar = () => setEstadoConexion('DESCONECTADO')
-    const alFallar = () => setEstadoConexion('REINTENTANDO')
-    const alAgotarIntentos = () => setEstadoConexion('DESCONECTADO')
 
-    socket.on('plaza:estado_cambiado', alCambiarEstado)
-    socket.on('connect', alConectar)
-    socket.on('disconnect', alDesconectar)
-    socket.on('connect_error', alFallar)
-    socket.io.on('reconnect_attempt', alFallar)
-    socket.io.on('reconnect_failed', alAgotarIntentos)
-    socket.connect()
+    const unsubPlaza = onWS('plaza.actualizada', alCambiarEstado)
+    const unsubOpen = onWS('ws.open', alConectar)
+    const unsubClose = onWS('ws.close', alDesconectar)
 
     return () => {
-      socket.off('plaza:estado_cambiado', alCambiarEstado)
-      socket.off('connect', alConectar)
-      socket.off('disconnect', alDesconectar)
-      socket.off('connect_error', alFallar)
-      socket.io.off('reconnect_attempt', alFallar)
-      socket.io.off('reconnect_failed', alAgotarIntentos)
-      socket.disconnect()
+      unsubPlaza()
+      unsubOpen()
+      unsubClose()
+      // No cerrar el WebSocket aqui: puede estar en uso por otras vistas
     }
-  }, [actualizarPlaza])
+  }, [token, actualizarPlaza])
 
   /**
    * Solo desarrollo: entrega un evento a los listeners ya registrados en el
    * socket, como si lo hubiera emitido el servidor. En produccion no hace nada.
    */
-  const simularEvento = useCallback((evento: EventoPlazaCambiada) => {
+  const simularEvento = useCallback(() => {
     if (!import.meta.env.DEV) return
-    socket.listeners('plaza:estado_cambiado').forEach((fn) => fn(evento))
+    if (!estaConectadoWS()) return
   }, [])
 
   return {
