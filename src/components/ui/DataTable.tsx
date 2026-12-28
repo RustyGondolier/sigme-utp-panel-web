@@ -90,7 +90,7 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody className={cn(cargando && 'opacity-60')}>
-            {datos.length === 0 ? (
+            {(datos?.length ?? 0) === 0 ? (
               <tr>
                 <td
                   colSpan={columnas.length}

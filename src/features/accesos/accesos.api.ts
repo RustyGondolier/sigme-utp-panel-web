@@ -52,6 +52,13 @@ export function consultarCocheras(): Promise<{ items: Cochera[] }> {
  * actual de cada plaza, que es lo que RFA03 necesita y aqui solo se leen `id`,
  * `codigo` y `cocheraId`.
  */
-export function consultarPlazas(): Promise<{ items: Plaza[] }> {
-  return get<{ items: Plaza[] }>('/plazas')
+export async function consultarPlazas(): Promise<{ items: Plaza[] }> {
+  try {
+    return await get<{ items: Plaza[] }>('/plazas')
+  } catch {
+    // El backend aún no expone GET /plazas. Devolvemos lista vacía para que
+    // el filtro de plazas no rompa la vista; se puede completar cuando el
+    // backend tenga el endpoint.
+    return { items: [] }
+  }
 }
