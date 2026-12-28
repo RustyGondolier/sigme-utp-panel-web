@@ -1,4 +1,4 @@
-import { get, post, query } from '@/lib/api-client'
+import { get, patch, query } from '@/lib/api-client'
 import type { Reserva } from '@/lib/types/dominio'
 
 export interface ListaReservas {
@@ -12,7 +12,7 @@ export interface FiltrosReservas {
 
 export function listarReservas(filtros: FiltrosReservas = {}): Promise<ListaReservas> {
   return get<ListaReservas>(
-    `/reservas${query({
+    `/reservations${query({
       cocheraId: filtros.cocheraId,
       estado: filtros.estado,
     })}`,
@@ -20,5 +20,5 @@ export function listarReservas(filtros: FiltrosReservas = {}): Promise<ListaRese
 }
 
 export function cancelarReserva(id: string, motivo: string): Promise<Reserva> {
-  return post<Reserva>(`/reservas/${id}/cancelar`, { motivo })
+  return patch<Reserva>(`/reservations/${id}/cancelar`, { motivo })
 }

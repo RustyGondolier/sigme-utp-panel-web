@@ -23,7 +23,7 @@ export interface FiltrosAccesos {
 
 export function consultarAccesos(filtros: FiltrosAccesos): Promise<Pagina<Acceso>> {
   return get<Pagina<Acceso>>(
-    `/accesos${query({
+    `/access/historial${query({
       busqueda: filtros.busqueda,
       cocheraId: filtros.cocheraId,
       plazaId: filtros.plazaId,
@@ -40,7 +40,7 @@ export function consultarAccesos(filtros: FiltrosAccesos): Promise<Pagina<Acceso
  * configuracion, asi que agregar una cochera no obliga a tocar esta vista.
  */
 export function consultarCocheras(): Promise<{ items: Cochera[] }> {
-  return get<{ items: Cochera[] }>('/cocheras')
+  return get<{ items: Cochera[] }>('/parking/lots')
 }
 
 /**

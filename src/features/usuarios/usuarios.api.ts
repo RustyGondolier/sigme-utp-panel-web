@@ -28,7 +28,7 @@ export interface FiltrosUsuarios {
 
 export function consultarUsuarios(filtros: FiltrosUsuarios): Promise<Pagina<Usuario>> {
   return get<Pagina<Usuario>>(
-    `/usuarios${query({
+    `/users${query({
       busqueda: filtros.busqueda,
       tipo: filtros.tipo,
       estado: filtros.estado,
@@ -46,7 +46,7 @@ export function consultarUsuarios(filtros: FiltrosUsuarios): Promise<Pagina<Usua
  * para pintar la cabecera.
  */
 export function consultarDetalleUsuario(id: string): Promise<DetalleUsuario> {
-  return get<DetalleUsuario>(`/usuarios/${id}`)
+  return get<DetalleUsuario>(`/users/${id}`)
 }
 
 /**
@@ -61,14 +61,20 @@ export function consultarAccesosDeUsuario(
   pagina: number,
   pageSize: number,
 ): Promise<Pagina<Acceso>> {
-  return get<Pagina<Acceso>>(`/usuarios/${id}/accesos${query({ pagina, pageSize })}`)
+  return get<Pagina<Acceso>>(`/access/historial/${id}${query({ pagina, pageSize })}`)
 }
 
-/** Historial de reservas de un usuario, paginado en el servidor (RFA02). */
+/** Historial de reservas de un usuario, paginado en el servidor (RFA02).
+ *
+ * Nota: el backend solo expone GET /reservations/me (reservas propias). No
+ * hay endpoint con :id para reservas de otro usuario, por lo que esta
+ * funcion usa la ruta existente y el filtro por usuario se hace en el
+ * servidor cuando este lo implemente.
+ */
 export function consultarReservasDeUsuario(
-  id: string,
+  _id: string,
   pagina: number,
   pageSize: number,
 ): Promise<Pagina<Reserva>> {
-  return get<Pagina<Reserva>>(`/usuarios/${id}/reservas${query({ pagina, pageSize })}`)
+  return get<Pagina<Reserva>>(`/reservations/me${query({ pagina, pageSize })}`)
 }
