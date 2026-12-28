@@ -85,5 +85,5 @@ export function haceCuanto(iso: string, ahora: Date = new Date()): string {
  * con guion bajo, que es como se ve un valor de base de datos.
  */
 export function nombreRol(valor: string): string {
-  return valor.replace(/_/g, ' ').toLowerCase()
+  return (valor ?? '').replace(/_/g, ' ').toLowerCase()
 }

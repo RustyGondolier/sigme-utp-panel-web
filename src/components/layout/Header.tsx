@@ -56,7 +56,7 @@ export function Header({
 }
 
 function iniciales(nombre: string) {
-  return nombre
+  return (nombre ?? '')
     .split(' ')
     .filter(Boolean)
     .slice(0, 2)
